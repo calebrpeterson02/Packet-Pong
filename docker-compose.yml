@@ -7,7 +7,9 @@
 
 services:
   engine:
-    build: ./engine/
+    build:
+      context: . # repo root, so the image can include database/db.py
+      dockerfile: engine/Dockerfile
     container_name: engine
     profiles: ["engine"]
     env_file: .env # DB_* settings
@@ -24,11 +26,12 @@ services:
     profiles: ["hmi"]
     environment:
       - PLAYER=${PLAYER:-A}
-      - DISPLAY=:0 # run `xhost +local:` in the Pi's desktop session first
+      - DISPLAY=:1 # run `xhost +local:` in the Pi's desktop session first
     volumes:
       - /tmp/.X11-unix:/tmp/.X11-unix
     ports:
-      - "9101:9101/udp" # game state from the engine
+      - "9101:9101/udp" # game state from the engine (Player A's HUD)
+      - "9102:9102/udp" # game state from the engine (Player B's HUD)
     restart: unless-stopped
 
   controller:
