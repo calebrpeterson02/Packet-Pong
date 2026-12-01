@@ -190,7 +190,7 @@ in the next `state` packet (e.g. `phase` changes to `paused`).
 | `board` | On connect, and after every match ends | `{"t": "board", "rows": [{"rally": 23, "match_id": 14, "at": "2026-11-10T11:20:00"}, ...]}` |
 | `error` | Bad command                            | `{"t": "error", "msg": "cannot pause in lobby"}`                                            |
 
-- `board.rows` holds at most 10 entries, sorted by `rally` descending.
+- `board.rows` holds at most 5 entries, sorted by `rally` descending.
 - If the database is unreachable, the engine sends its last known board (or an empty list).
 
 ### Disconnects
@@ -210,7 +210,7 @@ This socket uses the MySQL protocol through a client library, not a custom forma
 | Match enters `serve` for the first time | `INSERT` into `matches` (`started_at`, `player_a`, `player_b`) — keep the new `match_id` |
 | A point is scored                       | `INSERT` into `points` (`match_id`, `scored_at`, `scorer`, `rally_length`)               |
 | Match enters `over`                     | `UPDATE matches` set `ended_at`, `score_a`, `score_b`, `winner`, `longest_rally`         |
-| Match ends / engine start               | `SELECT` top 10 by `longest_rally` → send `board` to HUDs                                |
+| Match ends / engine start               | `SELECT` top 5 by `longest_rally` → send `board` to HUDs                                |
 
 **Rules**
 
