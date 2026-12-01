@@ -58,7 +58,7 @@ COMMANDS = {
     "over": "rematch",
 }
 button = pygame.Rect(340, 10, 120, 40)
-button.centerx(window.get_width() / 2)
+button.centerx = window.get_width() / 2
 
 
 def connect():
