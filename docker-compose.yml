@@ -1,9 +1,10 @@
 # Each Pi starts only its own services, picked with --profile:
 #   HMI Pi A:        docker compose --profile engine --profile hmi up -d --build
-#   HMI Pi B:        PLAYER=B docker compose --profile hmi up -d --build
+#   HMI Pi B:        PLAYER=B DISPLAY_NUM=1 docker compose --profile hmi up -d --build
 #   Sense HAT Pi A:  docker compose --profile sensehat up -d --build
 #   Sense HAT Pi B:  PLAYER=B docker compose --profile sensehat up -d --build
 # PLAYER comes from the shell environment (defaults to A), not from .env.
+# DISPLAY_NUM picks the HUD's X display: HMI Pi A's desktop is :0 (the default), HMI Pi B's is :1.
 
 services:
   engine:
@@ -26,7 +27,7 @@ services:
     profiles: ["hmi"]
     environment:
       - PLAYER=${PLAYER:-A}
-      - DISPLAY=:0 # run `xhost +local:` in the Pi's desktop session first
+      - DISPLAY=:${DISPLAY_NUM:-0} # run `xhost +local:` in the Pi's desktop session first
     volumes:
       - /tmp/.X11-unix:/tmp/.X11-unix
     ports:
