@@ -58,6 +58,7 @@ COMMANDS = {
     "over": "rematch",
 }
 button = pygame.Rect(340, 10, 120, 40)
+button.centerx(window.get_width() / 2)
 
 
 def connect():
@@ -192,8 +193,8 @@ while should_run:
         # Scores
         player_a_score = font.render(str(latest_state["sa"]), True, "white")
         player_b_score = font.render(str(latest_state["sb"]), True, "white")
-        window.blit(player_b_score, (200, 20))  # B on the left, A on the right
-        window.blit(player_a_score, (600, 20))
+        window.blit(player_b_score, player_b_score.get_rect(center=(window.get_width() / 4, 35)))  # B on the left, A on the right
+        window.blit(player_a_score, player_a_score.get_rect(center=(window.get_width() * 3 / 4, 35)))
 
         # Phase message
         phase = latest_state["phase"]
