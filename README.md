@@ -67,7 +67,7 @@ so they use TCP for reliable delivery.
    (packets/sec, packet loss %, connection status) updated every second.
 5. **Remote logging:** The engine writes to the `packet_pong` MySQL database on
    the classroom NAS. A `matches` row is created per game and a `points` row per
-   point. Both screens show a top-10 longest-rally board. The game keeps running
+   point. Both screens show a top-5 longest-rally board. The game keeps running
    if the database is unreachable.
 6. **Docker:** Each service (`engine`, `hud`, `controller`) is built from its own
    Dockerfile and defined in one `docker-compose.yml`. Compose profiles pick which
