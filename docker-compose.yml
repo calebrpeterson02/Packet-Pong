@@ -26,7 +26,7 @@ services:
     profiles: ["hmi"]
     environment:
       - PLAYER=${PLAYER:-A}
-      - DISPLAY=:1 # run `xhost +local:` in the Pi's desktop session first
+      - DISPLAY=:0 # run `xhost +local:` in the Pi's desktop session first
     volumes:
       - /tmp/.X11-unix:/tmp/.X11-unix
     ports:
