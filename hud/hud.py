@@ -60,6 +60,23 @@ COMMANDS = {
 button = pygame.Rect(340, 10, 120, 40)
 button.centerx = window.get_width() / 2
 
+# Network panel: small box in this player's outer top corner, refreshed once per second.
+# Inset 40 px from the edge so it never covers this player's paddle (x = 15-25 from the edge).
+small_font = pygame.font.Font(None, 22)
+panel = pygame.Rect(0, 8, 170, 70)
+if player == "A":
+    panel.right = window.get_width() - 40  # A is the right-hand screen
+else:
+    panel.left = 40  # B is the left-hand screen
+panel_bg = pygame.Surface(panel.size, pygame.SRCALPHA)
+panel_bg.fill((40, 40, 40, 170))  # semi-transparent, so the ball shows through
+UDP_TIMEOUT_S = 2  # no state for this long = engine link down
+window_start = time.monotonic()  # start of the current 1-second measuring window
+window_received = 0  # state packets accepted in this window
+window_lost = 0  # seq numbers skipped in this window (lost packets)
+pkts_per_s = 0.0
+loss_pct = None  # None until there is something to measure
+
 
 def connect():
     """Opens the TCP connection to the engine and sends hello."""
@@ -89,6 +106,30 @@ def send(msg):
 def screen_x(x):
     """Field x to this screen's x (mirrored, so Player A is on the right)."""
     return FIELD_W - x - view_offset
+
+
+def draw_status(x, y, ok, label):
+    """Draws a green (ok) or red (down) dot followed by a label."""
+    pygame.draw.circle(window, (0, 200, 0) if ok else (220, 40, 40), (x + 5, y + 7), 5)
+    window.blit(small_font.render(label, True, "white"), (x + 15, y))
+
+
+def draw_panel():
+    """Draws the network panel: packet rate, loss, and link status."""
+    udp_ok = (
+        last_state_time is not None
+        and time.monotonic() - last_state_time < UDP_TIMEOUT_S
+    )
+    ctrl = latest_state.get("ctrl", {}) if (udp_ok and latest_state) else {}
+
+    window.blit(panel_bg, panel)
+    loss = "--" if loss_pct is None else f"{loss_pct:.1f}%"
+    rate = small_font.render(f"{pkts_per_s:.0f} pkt/s   {loss} loss", True, "white")
+    window.blit(rate, (panel.x + 10, panel.y + 6))
+    draw_status(panel.x + 10, panel.y + 28, udp_ok, "UDP")  # engine state stream
+    draw_status(panel.x + 90, panel.y + 28, tcp_sock is not None, "TCP")  # control link
+    draw_status(panel.x + 10, panel.y + 48, ctrl.get("A", False), "Ctrl A")
+    draw_status(panel.x + 90, panel.y + 48, ctrl.get("B", False), "Ctrl B")
 
 
 ### Put code you want to run once before the game starts above this!
@@ -163,12 +204,27 @@ while should_run:
         if seq <= last_seq and last_seq - seq <= 1000:
             continue  # old or duplicate packet (a drop > 1000 means the engine restarted)
 
+        if last_seq >= 0 and seq > last_seq:
+            window_lost += seq - last_seq - 1  # skipped seq numbers never arrived
+        window_received += 1
+
         latest_state = msg
         last_seq = seq
         last_state_time = time.monotonic()
 
+    # Once per second, turn the window's counts into the panel's rate and loss
+    elapsed = time.monotonic() - window_start
+    if elapsed >= 1:
+        pkts_per_s = window_received / elapsed
+        expected = window_received + window_lost
+        loss_pct = 100 * window_lost / expected if expected else None
+        window_start = time.monotonic()
+        window_received = 0
+        window_lost = 0
+
     # Logic goes above, draw goes below
     window.fill("black")
+    draw_panel()  # first, so the ball and paddles draw on top of it
 
     if latest_state is None:
         text = font.render("Waiting for engine...", True, "white")
