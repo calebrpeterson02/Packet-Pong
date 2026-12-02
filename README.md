@@ -202,7 +202,33 @@ Boxes inside a Pi are Docker containers. Dotted lines are physical eth0 cables t
 table switches; numbered arrows are the sockets from [Section 4](#4-required-socket-allocation-table)
 (arrows point from client to server; TCP sockets carry data both ways).
 
--- UML Deployment Diagram Goes Here --
+```mermaid
+flowchart LR
+    subgraph SA["Sense HAT Pi A · 192.168.5.53 · Table 5"]
+        ctrlA["controller container<br/>controller.py (PLAYER=A)<br/>joystick + LED matrix"]
+    end
+    subgraph SB["Sense HAT Pi B · 192.168.5.43 · Table 4"]
+        ctrlB["controller container<br/>controller.py (PLAYER=B)<br/>joystick + LED matrix"]
+    end
+    subgraph HA["HMI Pi A · 192.168.5.52 · Table 5"]
+        engine["engine container<br/>game_engine.py<br/>UDP 9001, 9002 · TCP 8000, 9300"]
+        hudA["hud container<br/>hud.py (PLAYER=A)<br/>UDP 9101 · right-hand screen"]
+    end
+    subgraph HB["HMI Pi B · 192.168.5.42 · Table 4"]
+        hudB["hud container<br/>hud.py (PLAYER=B)<br/>UDP 9102 · left-hand screen"]
+    end
+    nas[("Classroom NAS · 192.168.5.254<br/>MariaDB Sandbox5 · TCP 3306")]
+
+    ctrlA -->|"1 · UDP 9001 · joystick input"| engine
+    ctrlB -->|"2 · UDP 9002 · joystick input"| engine
+    engine -->|"3 · UDP 9101 · game state"| hudA
+    engine -->|"4 · UDP 9102 · game state"| hudB
+    hudA -->|"5 · TCP 8000 · lobby/control"| engine
+    hudB -->|"6 · TCP 8000 · lobby/control"| engine
+    engine -->|"7 · TCP 3306 · match/point logging"| nas
+    ctrlA -->|"8 · TCP 9300 · LED events"| engine
+    ctrlB -->|"8 · TCP 9300 · LED events"| engine
+```
 
 ---
 
