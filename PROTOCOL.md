@@ -29,22 +29,26 @@
 
 ### Coordinate system
 
-The engine works in a fixed logical field, independent of any screen size:
+The engine works in one logical field that spans both screens:
 
 ```
-(0,0) ─────────────────── x ──────────────────► (800,0)
-  │  Paddle A                              Paddle B
-  │  (left, x = 20)                    (right, x = 780)
+(0,0) ───────────────────────── x ─────────────────────────► (2048,0)
+  │  Paddle A                                          Paddle B
+  │  (x = 20)                                        (x = 2028)
   y
   │
   ▼
-(0,480)                                       (800,480)
+(0,600)                                                   (2048,600)
 ```
 
-- Field: **800 × 480** units (matches the Pi touchscreen, so HUDs can draw 1:1).
+- Field: **2048 × 600** units, two 1024 × 600 Pi touchscreens side by side, so each
+  HUD draws its half 1:1.
 - All positions are **centers**, as floats rounded to 1 decimal place.
-- Paddle height: 80 units. Ball size: 10 units.
-- Both HUDs draw the same view: Player A on the left, Player B on the right.
+- Paddle: 10 × 80 units. Ball size: 10 units.
+- **Each HUD mirrors the field** (screen x = `2048 − x − view_offset`) so that Player A
+  is physically on the right: HUD A (HMI Pi A, right-hand screen) draws field
+  x 0–1024 with `view_offset = 1024`, and HUD B (left-hand screen) draws field
+  x 1024–2048 with `view_offset = 0`. The engine itself is unaware of the mirroring.
 
 ### Timing
 
@@ -86,11 +90,12 @@ The engine works in a fixed logical field, independent of any screen size:
 ## 3. Sockets 3 & 4 — Game State (UDP)
 
 **Direction:** Engine → HUD
-**Ports:** Player A HUD → `hud:9101`, Player B HUD → `192.168.5.42:9101`
+**Ports:** Player A HUD → `192.168.5.52:9101`, Player B HUD → `192.168.5.42:9102`
 
-- The engine and HUD A both run on HMI Pi A in separate containers, so the engine reaches
-  HUD A by its Docker Compose service name (`hud`), not `127.0.0.1` (each container has its own loopback).
-- Both HUDs bind `0.0.0.0:9101` inside their container; Compose publishes it with `"9101:9101/udp"`.
+- HUD A runs on the same Pi as the engine, but the engine still sends to the Pi's LAN
+  IP; Docker forwards the datagram to the HUD container's published port.
+- HUD A binds `0.0.0.0:9101` and HUD B binds `0.0.0.0:9102` inside their containers;
+  Compose publishes both ports (`"9101:9101/udp"`, `"9102:9102/udp"`).
 
 ### `state`
 
@@ -121,13 +126,16 @@ The engine works in a fixed logical field, independent of any screen size:
 
 ### Phases
 
-| Phase     | Meaning                                    | HUD shows                       |
-| --------- | ------------------------------------------ | ------------------------------- |
-| `lobby`   | Waiting for both players to press Ready    | Ready button, who is ready      |
-| `serve`   | Short pause (1 s) before the ball launches | Countdown / ball centered       |
-| `playing` | Ball in motion                             | Normal game                     |
-| `paused`  | A player pressed Pause                     | "PAUSED" overlay, Resume button |
-| `over`    | Someone reached the winning score          | Winner, Rematch button          |
+| Phase     | Meaning                                    | HUD shows                                    |
+| --------- | ------------------------------------------ | -------------------------------------------- |
+| `lobby`   | Waiting for both players to press Ready    | Ready button, who is ready, rally board      |
+| `serve`   | Short pause (1 s) before the ball launches | Ball centered, Pause button                  |
+| `playing` | Ball in motion                             | Normal game, Pause button                    |
+| `paused`  | A player pressed Pause                     | "PAUSED", Resume button                      |
+| `over`    | Someone reached the winning score          | Winner, Rematch button, rally board          |
+
+The HUD has one touch button at the top center whose label and command follow the
+phase (Ready → Pause → Resume → Rematch).
 
 **Rules**
 
@@ -136,15 +144,15 @@ The engine works in a fixed logical field, independent of any screen size:
   they only draw the latest `state`.
 - Sent at 30 Hz in **every** phase (including `lobby` and `paused`), so the HUD's
   packet-loss and connection-status readings stay live.
-- A HUD shows "Engine disconnected" if no `state` arrives for 2 seconds.
+- A HUD shows "Waiting for engine..." until its first `state` arrives.
 - Approximate size: ~150 bytes — far below the ~1400-byte safe UDP payload.
 
 ---
 
 ## 4. Sockets 5 & 6 — Lobby / Control (TCP)
 
-**Direction:** Both ways. HUD connects to engine at `192.168.5.52:8000`
-(Player A's HUD, on the same Pi, connects to `engine:8000` by Compose service name).
+**Direction:** Both ways. Both HUDs connect to the engine at `192.168.5.52:8000`
+(`ENGINE_IP`), including HUD A on the same Pi.
 **Framing:** newline-delimited JSON.
 
 ### Connection handshake
@@ -175,8 +183,8 @@ and then closes the connection.
 | ------------------ | ------------------ | --------------------------------------------------------------------------------- |
 | `{"t": "ready"}`   | `lobby`            | Marks this player ready. When both are ready → `serve`.                           |
 | `{"t": "pause"}`   | `serve`, `playing` | → `paused`                                                                        |
-| `{"t": "resume"}`  | `paused`           | → `serve`                                                                         |
-| `{"t": "rematch"}` | `over`             | Marks this player as wanting a rematch. When both do → `lobby` with scores reset. |
+| `{"t": "resume"}`  | `paused`           | → `serve`, only if both HUDs are connected (else error `waiting for other player`) |
+| `{"t": "rematch"}` | `over`             | Marks this player as wanting a rematch. When both do → `lobby` with scores and ready flags reset. |
 
 A command sent in the wrong phase gets `{"t": "error", "msg": "..."}` and is otherwise ignored.
 The engine does **not** send a separate acknowledgement — the HUD sees the result
@@ -191,18 +199,20 @@ in the next `state` packet (e.g. `phase` changes to `paused`).
 | `error` | Bad command                            | `{"t": "error", "msg": "cannot pause in lobby"}`                                            |
 
 - `board.rows` holds at most 5 entries, sorted by `rally` descending.
-- If the database is unreachable, the engine sends its last known board (or an empty list).
+- If the database is unreachable, the board query returns an empty list, and the
+  engine sends that.
 
 ### Disconnects
 
-- If a HUD's TCP connection drops during `playing`, the engine switches to `paused`.
+- If a HUD's TCP connection drops during `serve` or `playing`, the engine switches
+  to `paused`. If it drops in `lobby`, that player is marked not ready.
 - HUDs reconnect every 2 seconds until the engine accepts them, then resend `hello`.
 
 ---
 
 ## 5. Socket 7 — Database Logging (TCP / MySQL)
 
-**Direction:** Engine → Classroom NAS `:3306`, database `packet_pong`.
+**Direction:** Engine → Classroom NAS `192.168.5.254:3306` (MariaDB), database `Sandbox5`.
 This socket uses the MySQL protocol through a client library, not a custom format.
 
 | Event                                   | Database action                                                                          |
@@ -214,10 +224,11 @@ This socket uses the MySQL protocol through a client library, not a custom forma
 
 **Rules**
 
-- Database writes must **never block the game loop.** Do them off the 30 Hz loop
-  (a separate thread or queue).
-- If the NAS is unreachable, keep writes in a queue, retry every 10 seconds, and keep the game running.
-- Credentials come from `.env` (`DB_HOST`, `DB_USER`, `DB_PASS`, `DB_NAME`) — never committed.
+- Database work **never blocks the game loop.** The loop puts jobs on a queue, and a
+  separate worker thread runs them and returns board rows on a second queue.
+- If the NAS is unreachable, the failed write is logged and skipped (connection
+  timeout 3 s), and the game keeps running. Failed writes are not retried.
+- Credentials come from `.env` (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_NAME`) — never committed.
 
 ---
 
@@ -238,38 +249,47 @@ never has to work out whose goal it was.
 
 | Message                              | LED matrix shows                                 |
 | ------------------------------------ | ------------------------------------------------ |
-| `{"t": "led", "ev": "goal_for"}`     | Green flash                                      |
-| `{"t": "led", "ev": "goal_against"}` | Red flash                                        |
-| `{"t": "led", "ev": "win"}`          | `W`                                              |
-| `{"t": "led", "ev": "lose"}`         | `L`                                              |
-| `{"t": "led", "ev": "paused"}`       | Pause icon / dim                                 |
-| `{"t": "led", "ev": "clear"}`        | Blank (sent on `serve` and on return to `lobby`) |
+| `{"t": "led", "ev": "goal_for"}`     | Green flash (0.5 s)                                              |
+| `{"t": "led", "ev": "goal_against"}` | Red flash (0.5 s)                                                |
+| `{"t": "led", "ev": "win"}`          | Green `W`                                                        |
+| `{"t": "led", "ev": "lose"}`         | Red `L`                                                          |
+| `{"t": "led", "ev": "paused"}`       | Yellow `P`                                                       |
+| `{"t": "led", "ev": "clear"}`        | Blank (sent when a match starts, on resume, and on return to `lobby`) |
 
+- Right after `welcome`, the engine sends the event for the current phase
+  (`paused`, `win`/`lose`, or `clear`), so a reconnecting controller shows the right state.
 - The controller does not send anything after `hello`.
-- It reconnects every 2 seconds if the connection drops.
+- It reconnects every 2 seconds if the connection drops, and blanks the matrix when
+  the connection drops or the controller stops.
 
 ---
 
 ## 7. Constants
 
-These live in one shared config (e.g. `config.py` / `.env`) — never hard-coded in several places.
+These are defined at the top of `engine/game_engine.py`. `hud/hud.py` repeats
+`FIELD_W` and the paddle/ball sizes, so change both files together.
 
-| Name                                     | Value                  |
-| ---------------------------------------- | ---------------------- |
-| `PROTOCOL_VERSION`                       | 1                      |
-| `FIELD_W`, `FIELD_H`                     | 800, 480               |
-| `PADDLE_H`                               | 80                     |
-| `BALL_SIZE`                              | 10                     |
-| `TICK_HZ`                                | 30                     |
-| `TIMEOUT_S` (UDP silence → disconnected) | 2                      |
-| `RECONNECT_S` (TCP retry interval)       | 2                      |
-| `WIN_SCORE`                              | 11 _(team to confirm)_ |
-| `SERVE_DELAY_S`                          | 1                      |
+| Name                                     | Value                                   |
+| ---------------------------------------- | --------------------------------------- |
+| `PROTOCOL_VERSION`                       | 1                                       |
+| `FIELD_W`, `FIELD_H`                     | 2048, 600                               |
+| `PADDLE_W`, `PADDLE_H`                   | 10, 80                                  |
+| `PADDLE_X` (paddle offset from the edge) | 20                                      |
+| `BALL_SIZE`                              | 10                                      |
+| `BALL_SPEED`                             | 700 units/s at each serve               |
+| `SPEEDUP`                                | ×1.05 per paddle hit                    |
+| `MAX_SPEED`                              | 1500 units/s (horizontal), speed-up stops |
+| `PADDLE_SPEED`                           | 400 units/s                             |
+| `TICK_HZ`                                | 30                                      |
+| `TIMEOUT_S` (UDP silence → disconnected) | 2                                       |
+| `RECONNECT_S` (TCP retry interval)       | 2                                       |
+| `WIN_SCORE`                              | 5                                       |
+| `SERVE_DELAY_S`                          | 1                                       |
 
 ---
 
-## 8. Open Decisions
+## 8. Decisions
 
-- [ ] Winning score — 11, or something shorter for the demo (e.g. 5)?
-- [ ] `player_a` / `player_b` in `matches` — fixed names ("Table 5", "Table 4"), or entered on the HUD?
-- [ ] Should Player B's HUD mirror the field so each player sees their own paddle on the left?
+- [x] Winning score: 5.
+- [x] `player_a` / `player_b` in `matches`: fixed as `"A"` and `"B"`.
+- [x] Screen layout: the HUDs mirror the field so Player A is on the right-hand screen.
