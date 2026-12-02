@@ -152,6 +152,20 @@ ip -s link show eth0      # no errors or drops
 ethtool eth0              # link detected, 1000 Mb/s, full duplex
 ping -c 5 192.168.5.42    # HMI Pi B (repeat for .53, .43, and the NAS at .254)
 ```
+**Traffic measurement** (install once with `sudo apt install tcpdump`):
+```bash
+# Packet rate: count datagrams for 10 s. Expect about 300 (30 per second).
+sudo timeout 10 tcpdump -ni eth0 -q udp dst port 9102 | wc -l   # on HMI Pi B: game state from the engine
+sudo timeout 10 tcpdump -ni eth0 -q udp dst port 9001 | wc -l   # on HMI Pi A: Player A's joystick input
+
+# Payloads: print a few packets with their JSON contents
+sudo tcpdump -ni eth0 -A -c 3 udp dst port 9102                 # on HMI Pi B: state datagrams
+sudo tcpdump -ni eth0 -A tcp port 8000                          # on HMI Pi B: tap the button to see {"t": "ready"} etc.
+sudo tcpdump -ni eth0 -A tcp port 9300                          # on a Sense HAT Pi: LED events when a goal is scored
+
+# Byte and packet counters: run before and after a match and compare
+ip -s link show eth0
+```
 
 ### 3.6 Startup (< 3 minutes from cold reboot)
 
