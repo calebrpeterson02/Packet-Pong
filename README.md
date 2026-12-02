@@ -136,7 +136,10 @@ sudo lsof -nP -i :8000 -i :9001 -i :9002 -i :9101 -i :9102 -i :9300 -i :3306
 
 **Container → PID mapping:** Docker publishes each port through `docker-proxy`, so on
 the host the commands above show `docker-proxy` as the owner of the listening ports.
-These commands connect each port to the real Python process inside its container:
+Connections a container opens itself (HUD → 8000, controller → 9300, engine → 3306)
+live in the container's own network namespace and do not appear in the host's `ss`
+at all. These commands connect each port to the real Python process inside its
+container and show those connections:
 ```bash
 docker compose ps                 # running containers and their published ports
 docker top engine                 # host PID of game_engine.py (use hud / controller on the other Pis)
@@ -152,7 +155,11 @@ ip -s link show eth0      # no errors or drops
 ethtool eth0              # link detected, 1000 Mb/s, full duplex
 ping -c 5 192.168.5.42    # HMI Pi B (repeat for .53, .43, and the NAS at .254)
 ```
-**Traffic measurement** (install once with `sudo apt install tcpdump`):
+
+**Traffic measurement:** the project does not install software on the shared sandbox
+Pis. Check for `tcpdump` with `which tcpdump`; if it is missing, run the same commands
+from a temporary container instead, e.g.
+`docker run --rm --net=host nicolaka/netshoot tcpdump -ni eth0 -c 3 udp dst port 9102`.
 ```bash
 # Packet rate: count datagrams for 10 s. Expect about 300 (30 per second).
 sudo timeout 10 tcpdump -ni eth0 -q udp dst port 9102 | wc -l   # on HMI Pi B: game state from the engine
@@ -212,9 +219,10 @@ so they use TCP for reliable delivery.
 
 ## 5. UML Deployment Diagram
 
-Boxes inside a Pi are Docker containers. Dotted lines are physical eth0 cables to the
-table switches; numbered arrows are the sockets from [Section 4](#4-required-socket-allocation-table)
-(arrows point from client to server; TCP sockets carry data both ways).
+Boxes inside a Pi are Docker containers. All four Pis and the NAS connect over eth0
+to the classroom network, 192.168.5.0/24 (switch ports not shown). Numbered arrows
+are the sockets from [Section 4](#4-required-socket-allocation-table) (arrows point
+from client to server; TCP sockets carry data both ways).
 
 ```mermaid
 flowchart LR
@@ -248,47 +256,52 @@ flowchart LR
 
 ## 6. Project Testing
 
+All tests are **manual**, run on the four Pis during a match unless noted. The
+commands come from [Section 3.5](#35-cli-verification-expo-demo). In the **Actual
+Result** column, **Pass** means the observed result matched the expected result;
+**TBD** means the test has not been recorded yet.
+
 ### 6.1 Functional Requirements
 
-| # | Functional Requirement | How We Tested It |
-|---|---|---|
-| 1 | The system uses 8 raw TCP/UDP sockets (UDP 9001, 9002, 9101, 9102; TCP 8000, 9300, 3306). There are no WebSockets. | During a match, ran `sudo ss -tunap` on HMI Pi A and checked that ports 9001, 9002, 8000, 9300 and the 3306 connection to the NAS were all there. Ran it on HMI Pi B and checked for 9102 and the connection to 8000. |
-| 2 | Each Pi runs its own piece of the system in Docker. HMI Pi A runs the engine and HUD A, HMI Pi B runs HUD B, and each Sense HAT Pi runs a controller. | Ran `docker compose --profile ... up -d --build` on each Pi, then `docker compose ps` to check that each Pi was running only its own containers. |
-| 3a | Each controller sends a joystick input packet to the engine over UDP 30 times per second. | Ran `sudo tcpdump -i eth0 -n udp port 9001` on HMI Pi A and saw about 30 packets per second coming from Sense HAT Pi A. Did the same with port 9002 for Sense HAT Pi B. |
-| 3b | Moving the joystick up or down moves that player's paddle on the screen. | Held the joystick up and down on each Sense HAT and watched the paddle move. Let go and checked that it stopped. |
-| 3c | If a controller stops sending for 2 seconds, its paddle stops moving. | Stopped the controller container while holding the joystick and checked that the paddle stopped instead of sliding off. |
-| 3d | When a point is scored, the scorer's LED matrix flashes green and the other player's flashes red. | Let the ball get past each player and checked both LED matrices. |
-| 3e | At the end of a match, the winner's LED matrix shows a green "W" and the loser's shows a red "L". | Played a match to 5 and checked both LED matrices. |
-| 3f | When the game is paused, both LED matrices show a yellow "P". | Pressed Pause during a match and checked both LED matrices. |
-| 4a | Each HMI Pi shows a full-screen Pygame HUD that redraws 30 times per second. | Started the HUD container on both Pis and checked that the game filled the touchscreen and the ball moved smoothly. |
-| 4b | The playing field is split across the two screens: Player A sees the right half, Player B sees the left half. | Put the two screens side by side and watched the ball travel from one screen to the other. |
-| 4c | One touch button sends the right command for the current phase: Ready, Pause, Resume or Rematch. | Tapped the button in the lobby, during play, while paused and after a match, and checked that the label and the game phase changed each time. |
-| 4d | If the engine goes down, the HUD shows "Connecting..." and reconnects on its own. | Ran `docker restart engine` and checked that both HUDs showed "Connecting..." and then came back. |
-| 4e | If a player's HUD disconnects during a match, the game pauses. | Stopped the HUD container on HMI Pi B mid-match and checked that the game paused. |
-| 4f | Each HUD shows a network panel (packets/sec, packet loss %, connection status). | *TODO: add once the network panel is finished.* |
-| 5a | The engine adds a `matches` row when a match starts and fills in the final score, winner and longest rally when it ends. | Played a match, then ran `SELECT * FROM matches ORDER BY match_id DESC LIMIT 1;` on the NAS and compared the row to the HUD. |
-| 5b | The engine adds a `points` row for every point scored. | Ran `SELECT * FROM points WHERE match_id = <id>;` and checked that the number of rows matched the final score. |
-| 5c | Both HUDs show the top 5 longest rallies from the database between matches. | Finished a match and checked that the leaderboard on both screens matched the database. |
-| 5d | If the database can't be reached, the game keeps running. | Set `DB_HOST` in `.env` to a wrong address, restarted the engine, and checked that a full match could still be played. |
-| 6a | Every part of the system is built from a Dockerfile in the repo and started with Docker Compose. | Ran `docker compose ps` on each Pi to see the containers built and running. |
-| 6b | Containers restart automatically after a crash or a reboot. | Ran `docker kill engine` and checked that it came back with `docker compose ps`. Rebooted a Pi and checked that its containers came back up. |
-| 6c | The database login is kept in a `.env` file that is not on GitHub. | Checked that `.env` is listed in `.gitignore` and does not appear in the GitHub repo. |
+| # | Test Case / Feature Tested | Procedure | Expected Result | Actual Result |
+|---|---|---|---|---|
+| 1 | Sockets: 8 raw TCP/UDP sockets on 7 ports (UDP 9001, 9002, 9101, 9102; TCP 8000, 9300, 3306; port 8000 serves both HUDs and 9300 both controllers). No WebSockets. | On HMI Pi A, ran `sudo ss -tunlp` (listening ports) and the `nsenter … engine … ss -tunap` command (connections inside the engine). On HMI Pi B, ran `sudo ss -tunlp` and the same `nsenter` command for `hud`. Scored a point while running `sudo tcpdump -ni eth0 tcp port 3306` on HMI Pi A. | HMI Pi A listens on UDP 9001, 9002, 9101 and TCP 8000, 9300; HMI Pi B listens on UDP 9102. Inside the engine: two TCP connections on 8000 (both HUDs) and two on 9300 (both controllers). A short TCP 3306 connection to 192.168.5.254 opens for each database write. No HTTP/WebSocket traffic. | TBD |
+| 2 | Distributed software: each Pi runs only its own containers. | Ran that Pi's `docker compose --profile … up -d --build`, then `docker compose ps`, on each Pi. | HMI Pi A: `engine` and `hud` Up. HMI Pi B: `hud` Up. Each Sense HAT Pi: `controller` Up. | TBD |
+| 3a | Joystick input is sent over UDP 30 times per second. | On HMI Pi A, ran `sudo timeout 10 tcpdump -ni eth0 -q udp dst port 9001 \| wc -l`, then the same for port 9002. | About 300 packets in 10 s (30 per second) from each Sense HAT Pi, even with the joystick untouched (heartbeat). | TBD |
+| 3b | Joystick moves the paddle. | Held each joystick up, then down, then let go. | The paddle moves up for up and down for down with no noticeable delay, and stops when released. | TBD |
+| 3c | Controller timeout. | Held a joystick down and stopped that Pi's controller container. | The paddle stops within about 2 s, and that player's Ctrl dot on the network panel turns red. | TBD |
+| 3d | Goal LEDs. | Let the ball past each player once. | The scorer's matrix flashes green and the other player's flashes red, for about 0.5 s. | TBD |
+| 3e | Match-end LEDs. | Played a match to 5. | The winner's matrix shows a green W and the loser's a red L. | TBD |
+| 3f | Pause LEDs. | Tapped Pause during play, then Resume. | Both matrices show a yellow P while paused and clear on Resume. | TBD |
+| 4a | Full-screen HUD redrawn 30 times per second. | Started the `hud` container on both HMI Pis and watched a rally. | The game fills the 1024×600 touchscreen and the ball moves smoothly. | TBD |
+| 4b | Field split across the two screens. | Placed the screens side by side (HMI Pi B left, HMI Pi A right) and watched the ball cross the middle. | Player A's paddle is on the right screen's outer edge and Player B's on the left. The ball leaves one screen and enters the other at the same height. | TBD |
+| 4c | One touch button per phase. | Tapped the button in the lobby (both HUDs), during play, while paused, and after a match. | Ready: when both are ready, play starts and the label becomes Pause. Pause: "PAUSED" shows and the label becomes Resume. Resume: play continues. Rematch (both players): back to the lobby with scores reset. | TBD |
+| 4d | HUD reconnects after the engine restarts. | Ran `docker restart engine` on HMI Pi A. | Both HUDs show "Connecting..." with the UDP and TCP dots red, then reconnect on their own within a few seconds of the engine coming back. | TBD |
+| 4e | A HUD disconnect pauses the match. | Stopped the `hud` container on HMI Pi B mid-match, tapped Resume on HUD A, then started HUD B again. | The match pauses and both matrices show P. Resume is refused ("waiting for other player") until HUD B reconnects, then works. | TBD |
+| 4f | Network panel (packets/sec, packet loss %, connection status). | Watched the panel during a match, stopped one controller container, then ran `docker restart engine`. | The panel sits in each player's outer top corner, updates every second, and shows about 30 pkt/s and about 0% loss with all dots green. The stopped controller's Ctrl dot turns red within 2 s. During the engine restart the UDP and TCP dots turn red, then green again. | TBD |
+| 5a | `matches` row per game. | Played a match, then ran `SELECT * FROM matches ORDER BY match_id DESC LIMIT 1;` on the NAS. | One row with `started_at`, `ended_at`, the final score, the winner and the longest rally, matching the HUD. | Pass |
+| 5b | `points` row per point. | Ran `SELECT * FROM points WHERE match_id = <id>;` for that match. | The number of rows equals `score_a + score_b`, with the right scorer on each row. | TBD |
+| 5c | Top-5 longest-rally board. | Finished a match and compared both HUDs' boards with `SELECT match_id, longest_rally FROM matches WHERE ended_at IS NOT NULL ORDER BY longest_rally DESC LIMIT 5;`. | Both screens list the same five rallies, in the same order, as the query. | TBD |
+| 5d | The game keeps running without the database. | Set `DB_HOST` in `.env` to an unused address, restarted the engine, and played a full match. | The match plays normally (the panel still shows about 30 pkt/s); the engine log shows database errors; the board is empty. | TBD |
+| 6a | Everything is built from Dockerfiles and started by Compose. | Ran `docker compose ps` and `docker images` on each Pi. | Every container runs from an image built from this repo (`packet-pong-engine`, `-hud`, `-controller`). | TBD |
+| 6b | Containers restart after a crash or reboot. | Simulated a crash with `sudo kill -9 $(docker inspect -f '{{.State.Pid}}' engine)` (`docker kill` counts as a manual stop, so it would not restart). Then rebooted a Pi. | The engine is back Up within seconds of the crash, and all containers are Up again after the reboot. | TBD |
+| 6c | The database login is kept out of GitHub. | Checked `.gitignore` and the GitHub repo. | `.env` is listed in `.gitignore` and does not appear on GitHub. | TBD |
 
 ### 6.2 Non-Functional Requirements
 
-| # | Non-Functional Requirement | How We Tested It |
-|---|---|---|
-| 1a | No code lives only on a Pi; everything needed to run the project is in the repo. | Cloned the repo fresh onto a Pi, added `.env`, and brought it up with `docker compose`. |
-| 1b | Both partners commit from their own GitHub accounts. | Ran `git shortlog -sn` and checked that both partners had commits. |
-| 1c | The database login is never on GitHub. | Ran `git ls-files` and checked that only `.env.sample` was tracked, not `.env`. |
-| 2 | All project sockets use ports 1025–65535. | Ran `sudo ss -tunap` on each Pi during a match and checked that every project port was in range. |
-| 3a | All project traffic uses eth0. | Ran `sudo tcpdump -ni eth0 udp port 9102` on HMI Pi B and saw state packets arriving from 192.168.5.52. |
-| 3b | wlan0 is not used. | Ran `sudo tcpdump -ni wlan0 port 9001 or port 9102 or port 8000 or port 9300` during a match and saw no packets. |
-| 3c | IP addresses and the default route are never changed, and SSH stays up. | Compared `ip -br addr show eth0` and `ip route \| grep default` before and after starting the containers, and stayed connected over SSH the whole time. |
-| 4 | All traffic stays inside 192.168.5.0/24, with no scanning or broadcasts. | Ran `sudo ss -tunap` during a match and checked that every remote address was 192.168.5.x. |
-| 5 | Every socket, PID and link can be shown live with `ss`, `lsof`, `ip`, `ethtool` and `ping`. | Ran every command in [Section 3.5](#35-cli-verification-expo-demo) on each Pi and checked the output. |
-| 6a | The game is ready to play within 3 minutes of a cold reboot. | Rebooted all four Pis, ran `xhost +local:` on each HMI Pi, and timed until a match could start. Took __ seconds. |
-| 6b | The Pis can boot in any order. | Started the Sense HAT Pis and HMI Pi B before HMI Pi A and checked that everything connected once the engine came up. |
+| # | Test Case / Feature Tested | Procedure | Expected Result | Actual Result |
+|---|---|---|---|---|
+| 1a | No code lives only on a Pi. | Cloned the repo fresh onto a Pi, added `.env`, and started it with `docker compose`. | The Pi's services start with no files other than the repo and `.env`. | TBD |
+| 1b | Both partners commit from their own accounts. | Ran `git shortlog -sn --all --no-merges`. | Both partners appear with regular commits. | TBD |
+| 1c | The database login is never on GitHub. | Ran `git ls-files`. | `.env.sample` is tracked; `.env` is not. | TBD |
+| 2 | Unprivileged ports only. | Ran `sudo ss -tunlp` on each Pi during a match. | Every project port is between 1025 and 65535. | TBD |
+| 3a | Project traffic uses eth0. | On HMI Pi B, ran `sudo tcpdump -ni eth0 -c 5 udp dst port 9102`. | State packets arrive on eth0 from 192.168.5.52. | TBD |
+| 3b | wlan0 is not used. | During a match, ran `sudo tcpdump -ni wlan0 port 9001 or port 9002 or port 9102 or port 8000 or port 9300`. | No packets (or wlan0 is down). | TBD |
+| 3c | eth0 addresses and the default route are unchanged, and SSH stays up. | Compared `ip -br addr show eth0` and `ip route \| grep default` before and after starting the containers, while connected over SSH. | Identical output before and after; the SSH session never drops. | TBD |
+| 4 | Traffic stays inside 192.168.5.0/24, with no scanning or broadcasts. | During a match, ran `sudo tcpdump -ni eth0 '(port 9001 or port 9002 or port 9101 or port 9102 or port 8000 or port 9300 or port 3306) and not net 192.168.5.0/24'` on each Pi. | No packets: every project packet is between 192.168.5.x addresses. | TBD |
+| 5 | Live audit with `ss`, `lsof`, `ip`, `ethtool`, `ping` and traffic measurement. | Ran every command in [Section 3.5](#35-cli-verification-expo-demo) on each Pi. | Sockets and their PIDs (through `docker top` / `nsenter`), healthy eth0 links, successful pings, and about 30 packets per second on the UDP streams. | TBD |
+| 6a | Ready to play within 3 minutes of a cold reboot. | Rebooted all four Pis, ran `xhost +local:` on each HMI Pi, and timed until a match could start. | Under 180 s. | TBD (__ s) |
+| 6b | The Pis can boot in any order. | Started the Sense HAT Pis and HMI Pi B before HMI Pi A. | Everything connects on its own within a few seconds of the engine coming up. | TBD |
 
 ---
 
@@ -336,5 +349,7 @@ containers come back on their own after a crash or reboot (`restart: unless-stop
 | [`schema.sql`](schema.sql) | Classroom NAS | Creates the `matches` and `points` tables |
 | [`docker-compose.yml`](docker-compose.yml) | All Pis | Defines all three services and their profiles |
 | [`.env.sample`](.env.sample) | All Pis | Template for `.env` (DB login, engine IP) |
+| [`.gitignore`](.gitignore) | — | Keeps `.env`, virtual environments and caches out of Git |
+| [`.dockerignore`](.dockerignore) | — | Keeps `.git`, `.env` and caches out of the engine's build context |
 | `*/requirements.txt` | — | Python packages for each image |
 | [`PROTOCOL.md`](PROTOCOL.md) | — | Full message formats for every socket |
