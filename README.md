@@ -284,24 +284,24 @@ Result** column, **Pass** means the observed result matched the expected result;
 | 5c | Top-5 longest-rally board. | Finished a match and compared both HUDs' boards with `SELECT match_id, longest_rally FROM matches WHERE ended_at IS NOT NULL ORDER BY longest_rally DESC LIMIT 5;`. | Both screens list the same five rallies, in the same order, as the query. | PASS |
 | 5d | The game keeps running without the database. | Set `DB_HOST` in `.env` to an unused address, restarted the engine, and played a full match. | The match plays normally (the panel still shows about 30 pkt/s); the engine log shows database errors; the board is empty. | PASS |
 | 6a | Everything is built from Dockerfiles and started by Compose. | Ran `docker compose ps` and `docker images` on each Pi. | Every container runs from an image built from this repo (`packet-pong-engine`, `-hud`, `-controller`). | PASS |
-| 6b | Containers restart after a crash or reboot. | Simulated a crash with `sudo kill -9 $(docker inspect -f '{{.State.Pid}}' engine)` (`docker kill` counts as a manual stop, so it would not restart). Then rebooted a Pi. | The engine is back Up within seconds of the crash, and all containers are Up again after the reboot. | PASS |
+| 6b | Containers restart after a crash or reboot. | Simulated a crash with `sudo kill -9 $(docker inspect -f '{{.State.Pid}}' engine)` (`docker kill` counts as a manual stop, so it would not restart). Then rebooted a Pi. | The engine is back Up within seconds of the crash, and all containers are Up again after the reboot. | FAIL | -- must reset xhost +local:
 | 6c | The database login is kept out of GitHub. | Checked `.gitignore` and the GitHub repo. | `.env` is listed in `.gitignore` and does not appear on GitHub. | PASS |
 
 ### 6.2 Non-Functional Requirements
 
 | # | Test Case / Feature Tested | Procedure | Expected Result | Actual Result |
 |---|---|---|---|---|
-| 1a | No code lives only on a Pi. | Cloned the repo fresh onto a Pi, added `.env`, and started it with `docker compose`. | The Pi's services start with no files other than the repo and `.env`. | TBD |
-| 1b | Both partners commit from their own accounts. | Ran `git shortlog -sn --all --no-merges`. | Both partners appear with regular commits. | TBD |
-| 1c | The database login is never on GitHub. | Ran `git ls-files`. | `.env.sample` is tracked; `.env` is not. | TBD |
-| 2 | Unprivileged ports only. | Ran `sudo ss -tunlp` on each Pi during a match. | Every project port is between 1025 and 65535. | TBD |
-| 3a | Project traffic uses eth0. | On HMI Pi B, ran `sudo tcpdump -ni eth0 -c 5 udp dst port 9102`. | State packets arrive on eth0 from 192.168.5.52. | TBD |
-| 3b | wlan0 is not used. | During a match, ran `sudo tcpdump -ni wlan0 port 9001 or port 9002 or port 9102 or port 8000 or port 9300`. | No packets (or wlan0 is down). | TBD |
-| 3c | eth0 addresses and the default route are unchanged, and SSH stays up. | Compared `ip -br addr show eth0` and `ip route \| grep default` before and after starting the containers, while connected over SSH. | Identical output before and after; the SSH session never drops. | TBD |
-| 4 | Traffic stays inside 192.168.5.0/24, with no scanning or broadcasts. | During a match, ran `sudo tcpdump -ni eth0 '(port 9001 or port 9002 or port 9101 or port 9102 or port 8000 or port 9300 or port 3306) and not net 192.168.5.0/24'` on each Pi. | No packets: every project packet is between 192.168.5.x addresses. | TBD |
-| 5 | Live audit with `ss`, `lsof`, `ip`, `ethtool`, `ping` and traffic measurement. | Ran every command in [Section 3.5](#35-cli-verification-expo-demo) on each Pi. | Sockets and their PIDs (through `docker top` / `nsenter`), healthy eth0 links, successful pings, and about 30 packets per second on the UDP streams. | TBD |
-| 6a | Ready to play within 3 minutes of a cold reboot. | Rebooted all four Pis, ran `xhost +local:` on each HMI Pi, and timed until a match could start. | Under 180 s. | TBD (__ s) |
-| 6b | The Pis can boot in any order. | Started the Sense HAT Pis and HMI Pi B before HMI Pi A. | Everything connects on its own within a few seconds of the engine coming up. | TBD |
+| 1a | No code lives only on a Pi. | Cloned the repo fresh onto a Pi, added `.env`, and started it with `docker compose`. | The Pi's services start with no files other than the repo and `.env`. | PASS |
+| 1b | Both partners commit from their own accounts. | Ran `git shortlog -sn --all --no-merges`. | Both partners appear with regular commits. | PASS |
+| 1c | The database login is never on GitHub. | Ran `git ls-files`. | `.env.sample` is tracked; `.env` is not. | PASS |
+| 2 | Unprivileged ports only. | Ran `sudo ss -tunlp` on each Pi during a match. | Every project port is between 1025 and 65535. | PASS |
+| 3a | Project traffic uses eth0. | On HMI Pi B, ran `sudo tcpdump -ni eth0 -c 5 udp dst port 9102`. | State packets arrive on eth0 from 192.168.5.52. | PASS |
+| 3b | wlan0 is not used. | During a match, ran `sudo tcpdump -ni wlan0 port 9001 or port 9002 or port 9102 or port 8000 or port 9300`. | No packets (or wlan0 is down). | PASS |
+| 3c | eth0 addresses and the default route are unchanged, and SSH stays up. | Compared `ip -br addr show eth0` and `ip route \| grep default` before and after starting the containers, while connected over SSH. | Identical output before and after; the SSH session never drops. | PASS |
+| 4 | Traffic stays inside 192.168.5.0/24, with no scanning or broadcasts. | During a match, ran `sudo tcpdump -ni eth0 '(port 9001 or port 9002 or port 9101 or port 9102 or port 8000 or port 9300 or port 3306) and not net 192.168.5.0/24'` on each Pi. | No packets: every project packet is between 192.168.5.x addresses. | PASS |
+| 5 | Live audit with `ss`, `lsof`, `ip`, `ethtool`, `ping` and traffic measurement. | Ran every command in [Section 3.5](#35-cli-verification-expo-demo) on each Pi. | Sockets and their PIDs (through `docker top` / `nsenter`), healthy eth0 links, successful pings, and about 30 packets per second on the UDP streams. | PASS |
+| 6a | Ready to play within 3 minutes of a cold reboot. | Rebooted all four Pis, ran `xhost +local:` on each HMI Pi, and timed until a match could start. | Under 180 s. | PASS |
+| 6b | The Pis can boot in any order. | Started the Sense HAT Pis and HMI Pi B before HMI Pi A. | Everything connects on its own within a few seconds of the engine coming up. | PASS |
 
 ---
 
