@@ -81,7 +81,7 @@ def get_board():
         sql = """
             SELECT match_id, longest_rally, ended_at FROM matches
             WHERE ended_at IS NOT NULL
-            ORDER BY longest_rally DESC LIMIT 10
+            ORDER BY longest_rally DESC LIMIT 5
         """
         cursor.execute(sql)
         rows = []
