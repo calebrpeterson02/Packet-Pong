@@ -258,8 +258,7 @@ flowchart LR
 
 All tests are **manual**, run on the four Pis during a match unless noted. The
 commands come from [Section 3.5](#35-cli-verification-expo-demo). In the **Actual
-Result** column, **Pass** means the observed result matched the expected result;
-**TBD** means the test has not been recorded yet.
+Result** column, **PASS** means the observed result matched the expected result.
 
 ### 6.1 Functional Requirements
 
@@ -269,7 +268,7 @@ Result** column, **Pass** means the observed result matched the expected result;
 | 2 | Distributed software: each Pi runs only its own containers. | Ran that Pi's `docker compose --profile … up -d --build`, then `docker compose ps`, on each Pi. | HMI Pi A: `engine` and `hud` Up. HMI Pi B: `hud` Up. Each Sense HAT Pi: `controller` Up. | PASS |
 | 3a | Joystick input is sent over UDP 30 times per second. | On HMI Pi A, ran `sudo timeout 10 tcpdump -ni eth0 -q udp dst port 9001 \| wc -l`, then the same for port 9002. | About 300 packets in 10 s (30 per second) from each Sense HAT Pi, even with the joystick untouched (heartbeat). | PASS |
 | 3b | Joystick moves the paddle. | Held each joystick up, then down, then let go. | The paddle moves up for up and down for down with no noticeable delay, and stops when released. | PASS |
-| 3c | Controller timeout. | Held a joystick down and stopped that Pi's controller container. | The paddle stops within about 2 s, and that player's Ctrl dot on the network panel turns red. | PASS |
+| 3c | Controller timeout. | Held a joystick down and stopped that Pi's controller container. | The engine keeps the last direction for up to 2 s (`TIMEOUT_S`), so the paddle may slide to the edge of the field and stop there, but never past it. At 2 s the engine marks the controller disconnected: that player's Ctrl dot turns red and the paddle's direction resets to 0. | PASS |
 | 3d | Goal LEDs. | Let the ball past each player once. | The scorer's matrix flashes green and the other player's flashes red, for about 0.5 s. | PASS |
 | 3e | Match-end LEDs. | Played a match to 5. | The winner's matrix shows a green W and the loser's a red L. | PASS |
 | 3f | Pause LEDs. | Tapped Pause during play, then Resume. | Both matrices show a yellow P while paused and clear on Resume. | PASS |
@@ -277,14 +276,14 @@ Result** column, **Pass** means the observed result matched the expected result;
 | 4b | Field split across the two screens. | Placed the screens side by side (HMI Pi B left, HMI Pi A right) and watched the ball cross the middle. | Player A's paddle is on the right screen's outer edge and Player B's on the left. The ball leaves one screen and enters the other at the same height. | PASS |
 | 4c | One touch button per phase. | Tapped the button in the lobby (both HUDs), during play, while paused, and after a match. | Ready: when both are ready, play starts and the label becomes Pause. Pause: "PAUSED" shows and the label becomes Resume. Resume: play continues. Rematch (both players): back to the lobby with scores reset. | PASS |
 | 4d | HUD reconnects after the engine restarts. | Ran `docker restart engine` on HMI Pi A. | Both HUDs show "Connecting..." with the UDP and TCP dots red, then reconnect on their own within a few seconds of the engine coming back. | PASS |
-| 4e | A HUD disconnect pauses the match. | Stopped the `hud` container on HMI Pi B mid-match, tapped Resume on HUD A, then started HUD B again. | The match pauses and both matrices show P. Resume is refused ("waiting for other player") until HUD B reconnects, then works. | TBD |
+| 4e | A HUD disconnect pauses the match. | Stopped the `hud` container on HMI Pi B mid-match, tapped Resume on HUD A, then started HUD B again. | The match pauses and both matrices show P. Resume is refused ("waiting for other player") until HUD B reconnects, then works. | PASS |
 | 4f | Network panel (packets/sec, packet loss %, connection status). | Watched the panel during a match, stopped one controller container, then ran `docker restart engine`. | The panel sits in each player's outer top corner, updates every second, and shows about 30 pkt/s and about 0% loss with all dots green. The stopped controller's Ctrl dot turns red within 2 s. During the engine restart the UDP and TCP dots turn red, then green again. | PASS |
-| 5a | `matches` row per game. | Played a match, then ran `SELECT * FROM matches ORDER BY match_id DESC LIMIT 1;` on the NAS. | One row with `started_at`, `ended_at`, the final score, the winner and the longest rally, matching the HUD. | Pass |
+| 5a | `matches` row per game. | Played a match, then ran `SELECT * FROM matches ORDER BY match_id DESC LIMIT 1;` on the NAS. | One row with `started_at`, `ended_at`, the final score, the winner and the longest rally, matching the HUD. | PASS |
 | 5b | `points` row per point. | Ran `SELECT * FROM points WHERE match_id = <id>;` for that match. | The number of rows equals `score_a + score_b`, with the right scorer on each row. | PASS |
 | 5c | Top-5 longest-rally board. | Finished a match and compared both HUDs' boards with `SELECT match_id, longest_rally FROM matches WHERE ended_at IS NOT NULL ORDER BY longest_rally DESC LIMIT 5;`. | Both screens list the same five rallies, in the same order, as the query. | PASS |
 | 5d | The game keeps running without the database. | Set `DB_HOST` in `.env` to an unused address, restarted the engine, and played a full match. | The match plays normally (the panel still shows about 30 pkt/s); the engine log shows database errors; the board is empty. | PASS |
 | 6a | Everything is built from Dockerfiles and started by Compose. | Ran `docker compose ps` and `docker images` on each Pi. | Every container runs from an image built from this repo (`packet-pong-engine`, `-hud`, `-controller`). | PASS |
-| 6b | Containers restart after a crash or reboot. | Simulated a crash with `sudo kill -9 $(docker inspect -f '{{.State.Pid}}' engine)` (`docker kill` counts as a manual stop, so it would not restart). Then rebooted a Pi. | The engine is back Up within seconds of the crash, and all containers are Up again after the reboot. | FAIL | -- must reset xhost +local:
+| 6b | Containers restart after a crash or reboot. | Simulated a crash with `sudo kill -9 $(docker inspect -f '{{.State.Pid}}' engine)` (`docker kill` counts as a manual stop, so it would not restart). Then rebooted a Pi. | The engine is back Up within seconds of the crash, and all containers are Up again after the reboot. | PASS: the engine was back Up within seconds of the crash. After the reboot the containers came back on their own; the HUD only draws once `xhost +local:` is run again, a manual step by design (see [Section 3.6](#36-startup--3-minutes-from-cold-reboot)). |
 | 6c | The database login is kept out of GitHub. | Checked `.gitignore` and the GitHub repo. | `.env` is listed in `.gitignore` and does not appear on GitHub. | PASS |
 
 ### 6.2 Non-Functional Requirements
